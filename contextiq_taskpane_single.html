@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Context IQ — Audit Log & Citations (Single‑File)</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    :root { --ink:#111; --muted:#666; --line:#ececf0; --bg:#f7f7fb; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--ink); }
+    .wrap { padding: 14px; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    .group { margin: 10px 0; }
+    label { display:block; font-size:12px; color:#444; margin-bottom:4px; }
+    input[type=text] { width:100%; padding:8px 10px; border:1px solid #ddd; border-radius:10px; }
+    .row { display:flex; gap:8px; margin: 8px 0 12px; flex-wrap: wrap; }
+    button { padding: 9px 12px; border-radius: 10px; border: 1px solid #222; background: #111; color: white; cursor: pointer; }
+    button.secondary { background: #fff; color:#111; }
+    .panel { border:1px solid #e5e5e5; border-radius:12px; overflow:hidden; margin-top:10px; }
+    .panel__title { padding:10px; font-weight:600; background:#fafafa; }
+    .panel__content { padding:10px; font-size:13px; }
+    .hint { font-size: 12px; color:#666; margin-top: 12px; }
+    table { width:100%; border-collapse:collapse; font-size:12px; margin-top:10px; }
+    th, td { border-bottom:1px solid #f0f0f0; text-align:left; padding:6px; }
+    .ok { color: #0b8a00; font-weight:600; }
+    .tiny { font-size: 11px; color:#666; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Context IQ — Audit Log & Citations</h1>
+    <div class="group">
+      <label for="clauseId">Clause ID (example: <code>nda.conf.term</code>)</label>
+      <input id="clauseId" value="nda.conf.term" />
+    </div>
+    <div class="row">
+      <button id="btn-why" class="secondary">Why?</button>
+      <button id="btn-apply">Apply</button>
+      <button id="btn-reject" class="secondary">Reject</button>
+      <button id="btn-export">Export audit</button>
+    </div>
+
+    <div class="panel">
+      <div class="panel__title">Why?</div>
+      <div class="panel__content" id="whyContent">
+        <p><strong>Policy:</strong> Mutual NDA — Section 5 (Confidentiality Term)</p>
+        <p><code>Confidentiality obligations survive for 2 years after termination.</code></p>
+        <p><strong>Precedent:</strong> Acme Co. NDA — Approved (2024‑11‑02)</p>
+        <p><code>Recipient shall maintain confidentiality for a period of two (2) years...</code></p>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3 style="margin:14px 0 8px; font-size:14px;">Live audit trail (session)</h3>
+      <table id="tbl">
+        <thead><tr><th>Time</th><th>Event</th><th>Clause</th><th>Source</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="tiny">Events are kept in memory during this session and included in the export.</div>
+    </div>
+
+    <div class="hint" id="envHint"></div>
+  </div>
+
+  <script>
+    const CLAUSE_ID_DEFAULT = 'nda.conf.term';
+    const SOURCE = 'policy:NDA-5 | precedent:acme-2024-11-02';
+    const audit = [];
+    const now = () => new Date().toISOString().replace('T',' ').replace('Z',' UTC');
+
+    function renderTable() {
+      const tbody = document.querySelector('#tbl tbody');
+      tbody.innerHTML = '';
+      audit.slice().reverse().forEach(ev => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${ev.time}</td><td>${ev.type}</td><td>${ev.clause}</td><td>${ev.source}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function logEvent(type, clause) {
+      audit.push({ time: now(), type, clause: clause || CLAUSE_ID_DEFAULT, source: SOURCE });
+      renderTable();
+    }
+
+    Office.onReady(info => {
+      const hint = document.getElementById('envHint');
+      const host = (info && info.host) ? info.host : 'Unknown';
+      hint.innerHTML = `Environment: <span class="ok">${host}</span> • <span class="tiny">If this says "Web", you’re in Word online.</span>`;
+      logEvent('suggestion_shown', CLAUSE_ID_DEFAULT);
+    });
+
+    document.getElementById('btn-why').addEventListener('click', () => {
+      logEvent('suggestion_shown', document.getElementById('clauseId').value || CLAUSE_ID_DEFAULT);
+    });
+
+    document.getElementById('btn-apply').addEventListener('click', async () => {
+      const clauseId = document.getElementById('clauseId').value || CLAUSE_ID_DEFAULT;
+      try {
+        await Word.run(async (context) => {
+          const sel = context.document.getSelection();
+          sel.insertText('Confidentiality obligations survive for 24 months.', 'Replace');
+          await context.sync();
+        });
+        logEvent('applied', clauseId);
+        alert('Applied and logged.');
+      } catch (e) {
+        alert('Unable to modify selection. Select text in the document, then try again.');
+      }
+    });
+
+    document.getElementById('btn-reject').addEventListener('click', () => {
+      const clauseId = document.getElementById('clauseId').value || CLAUSE_ID_DEFAULT;
+      logEvent('rejected', clauseId);
+      alert('Rejected and logged.');
+    });
+
+    document.getElementById('btn-export').addEventListener('click', () => {
+      const data = {
+        contract_id: 'demo-contract-1',
+        events: audit.map((e, i) => ({
+          id: i+1,
+          event_type: e.type,
+          contract_id: 'demo-contract-1',
+          clause_id: e.clause,
+          model_version: 'ruleset-0.1',
+          source_ref: e.source,
+          user_id: 'demo-user-1',
+          timestamp_utc: new Date().toISOString()
+        }))
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'demo-contract-1-audit.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  </script>
+</body>
+</html>
